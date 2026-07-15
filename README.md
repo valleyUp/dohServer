@@ -2,6 +2,11 @@
 
 一个运行在 Cloudflare Workers 上的私人 DNS-over-HTTPS（DoH）转发器。它支持 RFC 8484 GET/POST、随机令牌路径、Google 或 Cloudflare 上游、Google EDNS Client Subnet（ECS）和按客户端 IP 限流。
 
+<!-- 将 YOUR_GITHUB_USERNAME 替换为公开源仓库的真实 GitHub 用户名。 -->
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/YOUR_GITHUB_USERNAME/doh-server)
+
+> 使用按钮前，必须把链接中的 `YOUR_GITHUB_USERNAME` 替换为真实用户名，并将源仓库设为公开。Cloudflare Deploy Button 不支持私有源仓库。
+
 ## 能力边界
 
 - DoH 地址格式：`https://<worker>.<account>.workers.dev/<ACCESS_TOKEN>/dns-query`
@@ -39,38 +44,47 @@ npm run deploy:dry-run
 
 `.dev.vars` 已被 Git 忽略，不能提交真实令牌。
 
-## Cloudflare 首次部署
+## 一键部署到 Cloudflare
 
-1. 创建或登录 Cloudflare 账号，启用 Workers Free 计划和 `workers.dev` 子域名。
-2. 执行 `npx wrangler login`，然后执行 `npm run deploy` 完成首次部署。
-3. 执行 `npx wrangler secret put ACCESS_TOKEN`，在交互提示中粘贴新生成的 43 字符令牌。
-4. 最终地址为：
+本项目按 [Cloudflare Deploy to Cloudflare buttons 官方文档](https://developers.cloudflare.com/workers/platform/deploy-buttons/) 配置。Deploy Button 不需要在 GitHub Actions 中保存 Cloudflare API Token 或 Account ID。点击按钮后：
+
+1. 登录 Cloudflare，并授权 Cloudflare 连接 GitHub。
+2. Cloudflare 会把这个公开源仓库复制到你的 GitHub 账号；按页面提示选择新仓库名和 Worker 名称。
+3. 在 `ACCESS_TOKEN` Secret 输入框中粘贴一个新生成的 43 字符令牌。生成命令：
+
+   ```sh
+   openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n'
+   ```
+
+4. 接受自动识别出的部署命令 `npm run deploy`，启动 Workers Builds。
+5. 部署完成后，最终地址通常为：
 
    ```text
-   https://doh-server.<account-subdomain>.workers.dev/<ACCESS_TOKEN>/dns-query
+   https://<worker-name>.<account-subdomain>.workers.dev/<ACCESS_TOKEN>/dns-query
    ```
 
 Worker 在 `ACCESS_TOKEN` 缺失或格式错误时返回 `503`，不会退化成公开 DNS。除精确令牌路径外，其他路径统一返回 `404`。
 
-令牌轮换时重新执行 `npx wrangler secret put ACCESS_TOKEN`，然后立即更新客户端；旧 URL 会立刻失效。令牌可能出现在客户端配置和 Cloudflare 账号内的请求元数据中，不要截图、公开分享或写入仓库。
+部署完成后，Cloudflare Workers Builds 会连接复制后的仓库并处理后续部署，不需要 GitHub Actions 中的 Cloudflare 凭据。令牌轮换请在 Cloudflare 控制台的 Worker **Settings → Variables and Secrets** 中更新 `ACCESS_TOKEN`，然后立即更新客户端；旧 URL 会失效。
 
-## GitHub 自动部署
+令牌可能出现在客户端配置和 Cloudflare 账号内的请求元数据中，不要截图、公开分享或写入仓库。
 
-仓库默认按私有仓库使用。初始化并推送到当前登录的 GitHub 账号：
+## 发布源仓库与 CI
+
+Deploy Button 的源仓库必须公开。源代码中没有真实令牌，`package.json` 中的 `"private": true` 只负责禁止误发布到 npm，并不要求 GitHub 仓库私有。
+
+初始化并发布公开源仓库：
 
 ```sh
 git init -b main
 git add .
 git commit -m "Initial private DoH Worker"
-gh repo create doh-server --private --source=. --remote=origin --push
+gh repo create doh-server --public --source=. --remote=origin --push
 ```
 
-在 GitHub 仓库的 **Settings → Secrets and variables → Actions** 中配置：
+发布后，把 README 顶部按钮中的 `YOUR_GITHUB_USERNAME` 替换为仓库真实用户名并再次推送。GitHub Actions 只执行类型检查、Workers 运行时测试和 Wrangler dry-run；工作流不包含部署 job，也不读取任何 Cloudflare 凭据。
 
-- `CLOUDFLARE_ACCOUNT_ID`：Cloudflare Account ID
-- `CLOUDFLARE_API_TOKEN`：使用 Workers 编辑模板或等价最小权限创建的 API Token
-
-Pull Request 会执行类型检查、Workers 运行时测试和 Wrangler dry-run；`main` 分支通过检查后自动部署。`ACCESS_TOKEN` 只保存在 Cloudflare Worker Secret 中，不需要放入 GitHub Actions。
+如果不使用 Deploy Button，也可以在本机执行 `npx wrangler login`、`npm run deploy` 和 `npx wrangler secret put ACCESS_TOKEN` 手动部署。
 
 ## 上游与 ECS
 
