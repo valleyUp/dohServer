@@ -37,7 +37,7 @@
         "description": "Keep `false` to avoid putting DNS queries in URLs. Set to `true` only for clients that require RFC 8484 GET."
       },
       "CUSTOM_DOMAIN": {
-        "description": "Optional hostname such as `doh.example.com`. Leave empty to use the default workers.dev hostname."
+        "description": "Optional Host allowlist. **Leave empty** (recommended at first deploy): any hostname that routes to this Worker works, including workers.dev and custom domains you attach later in Domains & Routes. Set to a FQDN like `doh.example.com` only when you want the Worker to 404 on all other Hosts."
       }
     }
   }

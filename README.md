@@ -4,12 +4,13 @@
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/valleyUp/dohServer)
 
-> Deploy Button 使用当前仓库的 `origin`：`https://github.com/valleyUp/dohServer`。Cloudflare Deploy Button 要求源仓库保持公开。
+> Deploy Button 的 `?url=` **固定为当前仓库 origin**：[`https://github.com/valleyUp/dohServer`](https://github.com/valleyUp/dohServer)（与 `package.json` → `repository.url`、`git remote origin` 一致）。  
+> **重要限制**：Cloudflare Deploy Button [设计上会把源仓克隆到点击者的 GitHub/GitLab 账号](https://developers.cloudflare.com/workers/platform/deploy-buttons/)，**不能**把已有 Worker 挂回“同一个仓库地址”。若你要**复用本仓库**（推荐），请用下方「复用本仓库部署」，不要点按钮再 fork 一份。
 
 ## 能力边界
 
 - DoH 地址格式：`https://<host>/<ACCESS_TOKEN>/dns-query`
-- 部署时可选自定义域名；留空则使用 Cloudflare 分配的 `workers.dev`
+- **自定义域名不必提前写进代码**：默认 `CUSTOM_DOMAIN=""`，接受任何到达本 Worker 的 Host；可在同账户 Zone 里事后挂二级域名/Route
 - 默认只允许 POST；需要兼容只会发送 GET 的客户端时可显式开启
 - 默认上游：Google Public DNS
 - 默认 ECS：IPv4 `/24`、IPv6 `/56`
@@ -45,48 +46,78 @@ npm run deploy:dry-run
 
 `.dev.vars*` 和 `.env*` 已被 Git 忽略，只有不含真实密钥的示例文件允许提交。`npm run security:config` 会验证示例令牌无效并检查忽略规则。
 
-## 一键部署到 Cloudflare
+## 复用本仓库部署（推荐）
 
-本项目按 [Cloudflare Deploy to Cloudflare buttons 官方文档](https://developers.cloudflare.com/workers/platform/deploy-buttons/) 配置。Deploy Button 不需要在 GitHub Actions 中保存 Cloudflare API Token 或 Account ID。点击按钮后：
+目标：Worker 继续从 **当前 origin** `https://github.com/valleyUp/dohServer` 构建/发布，**不要**再克隆出第二个 GitHub 仓库。
 
-1. 登录 Cloudflare，并授权 Cloudflare 连接 GitHub。
-2. Cloudflare 会把这个公开源仓库复制到你的 GitHub 账号；按页面提示选择新仓库名和 Worker 名称。
-3. 在 `ACCESS_TOKEN` Secret 输入框中粘贴一个新生成的 43 字符令牌。生成命令：
+### 方式 A：本机 Wrangler（最快）
 
-   ```sh
-   openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n'
-   ```
+```sh
+npx wrangler login
+npm run deploy
+npx wrangler secret put ACCESS_TOKEN
+```
 
-4. 在部署设置中按需填写 `CUSTOM_DOMAIN`，例如 `doh.example.com`，并在 Domains & Routes 设置中选择或添加同名 Custom Domain。该域名必须属于当前 Cloudflare 账号内的有效 Zone。
-5. 如果没有自有域名，将 `CUSTOM_DOMAIN` 保持为空；`workers_dev=true` 会保留默认入口。
-6. 接受自动识别出的部署命令 `npm run deploy`，启动 Workers Builds。
-7. 部署完成后按配置选择地址：
+`ACCESS_TOKEN` 生成：
 
-   ```text
-   # 配置了 CUSTOM_DOMAIN
-   https://<CUSTOM_DOMAIN>/<ACCESS_TOKEN>/dns-query
+```sh
+openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n'
+```
 
-   # 未配置 CUSTOM_DOMAIN
-   https://<worker-name>.<account-subdomain>.workers.dev/<ACCESS_TOKEN>/dns-query
-   ```
+### 方式 B：Workers Builds 连接**已有**仓库
 
-Worker 在 `ACCESS_TOKEN` 缺失或格式错误时返回 `503`，不会退化成公开 DNS。配置 `CUSTOM_DOMAIN` 后，其他 Host 和非精确令牌路径统一返回 `404`。
+1. Cloudflare Dashboard → **Workers & Pages** → Create / 选择已有 Worker。
+2. 连接 Git，选中 **已有** 仓库 `valleyUp/dohServer`（不要 “Create a new repository” / 不要点 README 里的 Deploy Button）。
+3. 构建/部署命令使用仓库默认：`npm run deploy`（或留空由系统识别）。
+4. 在 Variables and Secrets 中配置 `ACCESS_TOKEN`（Secret）。`CUSTOM_DOMAIN` **保持空字符串即可**，不必在首次部署时填写。
 
-部署完成后，Cloudflare Workers Builds 会连接复制后的仓库并处理后续部署，不需要 GitHub Actions 中的 Cloudflare 凭据。令牌轮换请在 Cloudflare 控制台的 Worker **Settings → Variables and Secrets** 中更新 `ACCESS_TOKEN`，然后立即更新客户端；旧 URL 会失效。
+### 自定义二级域名：不必提前配置 `CUSTOM_DOMAIN`
 
-令牌可能出现在客户端配置和 Cloudflare 账号内的请求元数据中，不要截图、公开分享或写入仓库。
+**结论：不需要提前知道或写入 custom domain。** 在同 Cloudflare 账户、域名已接入该账户的前提下，部署完成后在 Dashboard 手动挂域名即可。
+
+| 配置 | 行为 |
+| --- | --- |
+| `CUSTOM_DOMAIN=""`（默认） | **不校验 Host**。`*.workers.dev` 以及你在 **Settings → Domains & Routes** 里绑定的任意 Custom Domain / Route 都会进入同一套路径鉴权逻辑 |
+| `CUSTOM_DOMAIN="doh.example.com"` | **应用层 Host 白名单**：只有该主机名可访问；其它 Host（含 `workers.dev`）对正确 token 路径也返回 `404` |
+
+推荐流程：
+
+1. 先部署 Worker，`CUSTOM_DOMAIN` 留空。
+2. 在 Worker **Settings → Domains & Routes** 添加 Custom Domain，例如 `doh.yourzone.com`（域名 Zone 必须在同一账户）。  
+   - 使用 **Custom Domain** 时 Cloudflare 会自动签发证书并完成 DNS；一般不必手写 A/AAAA。  
+   - 若用传统 **Route**（如 `doh.yourzone.com/*`），需自行保证 DNS 指向 Cloudflare 且 SSL 模式正确。
+3. 用 `https://doh.yourzone.com/<ACCESS_TOKEN>/dns-query` 验证。此时**不必**改代码、也不必填 `CUSTOM_DOMAIN`。
+4. （可选加固）确认二级域名可用后，再把环境变量 `CUSTOM_DOMAIN` 设为同一主机名，并把 `wrangler.jsonc` 中 `workers_dev` 改为 `false`，避免旁路消耗 Free 配额；详见下方 WAF 章节。
+
+Worker 在 `ACCESS_TOKEN` 缺失或格式错误时返回 `503`，不会退化成公开 DNS。错误令牌路径统一 `404`。
+
+令牌轮换：在 **Settings → Variables and Secrets** 更新 `ACCESS_TOKEN`，并立刻更新客户端。令牌不要截图、公开分享或写入仓库。
+
+## Deploy Button（给别人一键体验；会新建仓库）
+
+README 顶部按钮指向 **本仓库 origin**，按 [Deploy to Cloudflare buttons](https://developers.cloudflare.com/workers/platform/deploy-buttons/) 配置，无需在 GitHub Actions 里放 Cloudflare 凭据。
+
+```text
+https://deploy.workers.cloudflare.com/?url=https://github.com/valleyUp/dohServer
+```
+
+点击后 Cloudflare 会：
+
+1. 把上述公开源仓**克隆**到点击者账号下的**新仓库**；
+2. 用 Workers Builds 部署到点击者的 Cloudflare 账户；
+3. 提示填写 `ACCESS_TOKEN` 等绑定。
+
+因此它适合分享模板，**不适合**“就在这个 origin 上继续迭代”。自己用请走上一节。源仓库必须保持 **public**，Deploy Button 才能被他人使用。
 
 ## 发布源仓库与 CI
 
-Deploy Button 的公开源仓库固定为：
+源仓库与 Deploy Button / `package.json.repository` 一致：
 
 ```text
 https://github.com/valleyUp/dohServer
 ```
 
-源代码中没有真实令牌，`package.json` 中的 `"private": true` 只负责禁止误发布到 npm，并不要求 GitHub 仓库私有。GitHub Actions 只执行安全配置检查、类型检查、Workers 运行时测试和 Wrangler dry-run；工作流不包含部署 job，也不读取任何 Cloudflare 凭据。
-
-如果不使用 Deploy Button，也可以在本机执行 `npx wrangler login`、`npm run deploy` 和 `npx wrangler secret put ACCESS_TOKEN` 手动部署。
+`"private": true` 只禁止误发 npm，**不**要求 GitHub 私有。GitHub Actions 只做安全配置检查、类型检查、Workers 测试和 Wrangler dry-run；**没有**部署 job，也不读 Cloudflare 凭据。
 
 ## 运行时配置
 
@@ -108,7 +139,7 @@ https://github.com/valleyUp/dohServer
 | `UPSTREAM_PROVIDER` | `google` / `cloudflare` | 选择固定的 DoH 上游 |
 | `ECS_MODE` | `auto` / `off` | Google 模式下注入匿名 ECS，或完全关闭 ECS |
 | `ALLOW_DOH_GET` | `false` / `true` | 默认仅 POST；设为 `true` 才接受 GET |
-| `CUSTOM_DOMAIN` | 空值或完整主机名 | 留空接受 `workers.dev`；填写后只接受该 Host，例如 `doh.example.com` |
+| `CUSTOM_DOMAIN` | 空值或完整主机名 | **默认留空**：不限制 Host，Dashboard 事后挂的二级域名即可用；填写后仅允许该 Host（可选加固） |
 
 上游与 ECS 组合：
 
@@ -131,15 +162,18 @@ https://github.com/valleyUp/dohServer
 
 ## 免费账户 WAF 加固
 
-WAF 是 Cloudflare Zone 级能力，不能配置到属于 Cloudflare 的 `*.workers.dev`。部署设置中未填写 `CUSTOM_DOMAIN` 时，`workers.dev` 只能作为临时入口：秘密路径能阻止别人成功解析，却不能阻止随机请求触发 Worker 并消耗每日请求数。
+WAF 是 Cloudflare Zone 级能力，不能配置到属于 Cloudflare 的 `*.workers.dev`。`CUSTOM_DOMAIN` 留空时，应用层仍接受 `workers.dev`：秘密路径能阻止别人成功解析，却不能阻止随机请求触发 Worker 并消耗每日请求数。
 
 配置依据：[WAF Custom Rules](https://developers.cloudflare.com/waf/custom-rules/) 和 [Rate Limiting Rules 仪表盘步骤](https://developers.cloudflare.com/waf/rate-limiting-rules/create-zone-dashboard/)。
 
-获得并接入自有域名后，以 `doh.example.com` 为例执行以下操作。
+域名已在同账户 Zone 后，以 `doh.example.com` 为例：
 
 ### 1. 绑定域名并关闭旁路
 
-如果部署设置阶段尚未添加，请在 Worker 的 **Settings → Domains & Routes** 中添加 Custom Domain `doh.example.com`，并将普通环境变量 `CUSTOM_DOMAIN` 设为同一个主机名。确认自定义地址可用后，在复制后的仓库中把 Wrangler 路由改为：
+1. 在 Worker **Settings → Domains & Routes** 添加 Custom Domain `doh.example.com`（**这一步不必改代码，也不必事先填 `CUSTOM_DOMAIN`**）。
+2. 确认 `https://doh.example.com/<ACCESS_TOKEN>/dns-query` 可用。
+3. （可选）将环境变量 `CUSTOM_DOMAIN` 设为 `doh.example.com`，应用层拒绝其它 Host。
+4. （可选）在本仓库 `wrangler.jsonc` 中关闭 workers.dev 旁路并写死路由后重新 `npm run deploy`：
 
 ```jsonc
 "workers_dev": false,
@@ -149,7 +183,7 @@ WAF 是 Cloudflare Zone 级能力，不能配置到属于 Cloudflare 的 `*.work
 ]
 ```
 
-重新部署后确认原 `*.workers.dev` 地址和 Preview URL 都不可访问，否则攻击者可以绕过 Zone WAF。
+确认原 `*.workers.dev` 与 Preview URL 均不可访问，否则攻击者可绕过 Zone WAF。
 
 ### 2. 阻止所有非私有 DoH 路径
 
