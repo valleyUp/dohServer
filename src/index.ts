@@ -207,17 +207,19 @@ async function queryUpstream(
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
+    // Workers only support redirect "follow" | "manual"; "error" throws TypeError at the edge.
     const upstream = await fetcher(endpoint, {
       method: "POST",
       headers: {
         Accept: DNS_MEDIA_TYPE,
         "Content-Type": DNS_MEDIA_TYPE,
       },
-      body: new Uint8Array(query).buffer,
-      redirect: "error",
+      body: new Uint8Array(query),
+      redirect: "manual",
       signal: controller.signal,
     });
 
+    // manual redirects surface as 3xx (not ok); never follow them for DoH.
     if (!upstream.ok) {
       return plainTextResponse(502, "Upstream DNS resolver returned an error");
     }

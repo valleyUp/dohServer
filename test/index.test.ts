@@ -119,6 +119,9 @@ describe("private DoH endpoint", () => {
     const inspect = vi.fn((endpoint: string, init: RequestInit) => {
       expect(endpoint).toBe("https://dns.google/dns-query");
       expect(init.method).toBe("POST");
+      // Workers only allow "follow" | "manual"; "error" throws TypeError at the edge.
+      expect(init.redirect).toBe("manual");
+      expect(init.body).toBeInstanceOf(Uint8Array);
     });
     const fetcher = successfulFetcher(inspect);
     const response = await handleRequest(
@@ -267,6 +270,16 @@ describe("private DoH endpoint", () => {
       fetcher: vi.fn(async () => new Response(null, { status: 503 })),
     });
     expect(upstreamError.status).toBe(502);
+
+    const redirect = await handleRequest(request(), makeEnv(), {
+      fetcher: vi.fn(async () =>
+        new Response(null, {
+          status: 302,
+          headers: { Location: "https://evil.example/dns-query" },
+        }),
+      ),
+    });
+    expect(redirect.status).toBe(502);
 
     const wrongMedia = await handleRequest(request(), makeEnv(), {
       fetcher: vi.fn(async () => new Response(new Uint8Array(12), { status: 200 })),
