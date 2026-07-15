@@ -22,6 +22,7 @@ export interface Env {
   ACCESS_TOKEN?: string;
   UPSTREAM_PROVIDER?: string;
   ECS_MODE?: string;
+  ALLOW_DOH_GET?: string;
   DOH_RATE_LIMITER?: RateLimiterBinding;
 }
 
@@ -48,6 +49,7 @@ class RequestError extends Error {
 interface RuntimeConfig {
   readonly provider: UpstreamProvider;
   readonly ecsMode: EcsMode;
+  readonly allowDohGet: boolean;
   readonly endpoint: string;
 }
 
@@ -80,6 +82,7 @@ function constantTimeEqual(actual: string, expected: string): boolean {
 function loadRuntimeConfig(env: Env): RuntimeConfig | null {
   const provider = env.UPSTREAM_PROVIDER ?? "google";
   const ecsMode = env.ECS_MODE ?? "auto";
+  const allowDohGet = env.ALLOW_DOH_GET ?? "false";
 
   if (provider !== "google" && provider !== "cloudflare") {
     return null;
@@ -87,10 +90,14 @@ function loadRuntimeConfig(env: Env): RuntimeConfig | null {
   if (ecsMode !== "auto" && ecsMode !== "off") {
     return null;
   }
+  if (allowDohGet !== "true" && allowDohGet !== "false") {
+    return null;
+  }
 
   return {
     provider,
     ecsMode,
+    allowDohGet: allowDohGet === "true",
     endpoint: provider === "google" ? GOOGLE_DOH_ENDPOINT : CLOUDFLARE_DOH_ENDPOINT,
   };
 }
@@ -251,13 +258,15 @@ export async function handleRequest(
     return plainTextResponse(404, "Not found");
   }
 
-  if (request.method !== "GET" && request.method !== "POST") {
-    return plainTextResponse(405, "Only GET and POST are supported", { Allow: "GET, POST" });
-  }
-
   const config = loadRuntimeConfig(env);
   if (config === null) {
     return plainTextResponse(503, "Service is not configured");
+  }
+
+  const methodAllowed = request.method === "POST" || (request.method === "GET" && config.allowDohGet);
+  if (!methodAllowed) {
+    const allow = config.allowDohGet ? "GET, POST" : "POST";
+    return plainTextResponse(405, "Request method is not enabled", { Allow: allow });
   }
 
   const rateLimitResponse = await applyRateLimit(request, env);

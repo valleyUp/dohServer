@@ -28,9 +28,18 @@ function makeEnv(overrides: Partial<Env> = {}): Env {
     ACCESS_TOKEN,
     UPSTREAM_PROVIDER: "google",
     ECS_MODE: "auto",
+    ALLOW_DOH_GET: "false",
     DOH_RATE_LIMITER: makeLimiter(),
     ...overrides,
   };
+}
+
+function makePostRequest(query = makeDnsQuery()): Request {
+  return new Request(ENDPOINT, {
+    method: "POST",
+    headers: { "Content-Type": "application/dns-message" },
+    body: query,
+  });
 }
 
 function successfulFetcher(
@@ -102,17 +111,41 @@ describe("private DoH endpoint", () => {
     ]);
   });
 
-  it("accepts RFC 8484 GET requests", async () => {
+  it("disables GET by default without calling the limiter or upstream", async () => {
+    const limiter = makeLimiter();
+    const fetcher = successfulFetcher();
+    const response = await handleRequest(
+      new Request(`${ENDPOINT}?dns=${base64Url(makeDnsQuery())}`),
+      makeEnv({ DOH_RATE_LIMITER: limiter }),
+      { fetcher },
+    );
+
+    expect(response.status).toBe(405);
+    expect(response.headers.get("Allow")).toBe("POST");
+    expect(limiter.limit).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("accepts RFC 8484 GET requests only when explicitly enabled", async () => {
     const query = makeDnsQuery();
     const response = await handleRequest(
       new Request(`${ENDPOINT}?dns=${base64Url(query)}`, {
         headers: { "CF-Connecting-IP": "2001:4860:4860::8888" },
       }),
-      makeEnv(),
+      makeEnv({ ALLOW_DOH_GET: "true" }),
       { fetcher: successfulFetcher() },
     );
 
     expect(response.status).toBe(200);
+  });
+
+  it("fails closed for an invalid GET policy", async () => {
+    const response = await handleRequest(
+      makePostRequest(),
+      makeEnv({ ALLOW_DOH_GET: "sometimes" }),
+    );
+
+    expect(response.status).toBe(503);
   });
 
   it("switches to Cloudflare and strips client-provided ECS", async () => {
@@ -147,7 +180,7 @@ describe("private DoH endpoint", () => {
       makeEnv(),
     );
     expect(method.status).toBe(405);
-    expect(method.headers.get("Allow")).toBe("GET, POST");
+    expect(method.headers.get("Allow")).toBe("POST");
 
     const mediaType = await handleRequest(
       new Request(ENDPOINT, { method: "POST", body: makeDnsQuery() }),
@@ -182,7 +215,7 @@ describe("private DoH endpoint", () => {
   it("returns 429 without calling upstream when the limit is exceeded", async () => {
     const fetcher = successfulFetcher();
     const response = await handleRequest(
-      new Request(`${ENDPOINT}?dns=${base64Url(makeDnsQuery())}`),
+      makePostRequest(),
       makeEnv({ DOH_RATE_LIMITER: makeLimiter(false) }),
       { fetcher },
     );
@@ -193,7 +226,7 @@ describe("private DoH endpoint", () => {
   });
 
   it("rejects upstream errors, wrong media types, and mismatched responses", async () => {
-    const request = () => new Request(`${ENDPOINT}?dns=${base64Url(makeDnsQuery())}`);
+    const request = () => makePostRequest();
 
     const upstreamError = await handleRequest(request(), makeEnv(), {
       fetcher: vi.fn(async () => new Response(null, { status: 503 })),
@@ -224,7 +257,7 @@ describe("private DoH endpoint", () => {
     );
 
     const response = await handleRequest(
-      new Request(`${ENDPOINT}?dns=${base64Url(makeDnsQuery())}`),
+      makePostRequest(),
       makeEnv(),
       { fetcher, upstreamTimeoutMs: 1 },
     );

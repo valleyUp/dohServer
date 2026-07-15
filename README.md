@@ -1,6 +1,6 @@
 # Private DoH Worker
 
-一个运行在 Cloudflare Workers 上的私人 DNS-over-HTTPS（DoH）转发器。它支持 RFC 8484 GET/POST、随机令牌路径、Google 或 Cloudflare 上游、Google EDNS Client Subnet（ECS）和按客户端 IP 限流。
+一个运行在 Cloudflare Workers 上的私人 DNS-over-HTTPS（DoH）转发器。它支持 RFC 8484 POST、可选 GET、随机令牌路径、Google 或 Cloudflare 上游、Google EDNS Client Subnet（ECS）和按客户端 IP 限流。
 
 <!-- 将 YOUR_GITHUB_USERNAME 替换为公开源仓库的真实 GitHub 用户名。 -->
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/YOUR_GITHUB_USERNAME/doh-server)
@@ -9,7 +9,8 @@
 
 ## 能力边界
 
-- DoH 地址格式：`https://<worker>.<account>.workers.dev/<ACCESS_TOKEN>/dns-query`
+- DoH 地址格式：`https://<host>/<ACCESS_TOKEN>/dns-query`
+- 默认只允许 POST；需要兼容只会发送 GET 的客户端时可显式开启
 - 默认上游：Google Public DNS
 - 默认 ECS：IPv4 `/24`、IPv6 `/56`
 - 免费计划保护：每个客户端 IP 每 60 秒最多 300 个请求；Cloudflare Workers Free 计划本身还有每日 100,000 次请求的硬上限
@@ -42,7 +43,7 @@ npm test
 npm run deploy:dry-run
 ```
 
-`.dev.vars` 已被 Git 忽略，不能提交真实令牌。
+`.dev.vars*` 和 `.env*` 已被 Git 忽略，只有不含真实密钥的示例文件允许提交。`npm run security:config` 会验证示例令牌无效并检查忽略规则。
 
 ## 一键部署到 Cloudflare
 
@@ -86,18 +87,27 @@ gh repo create doh-server --public --source=. --remote=origin --push
 
 如果不使用 Deploy Button，也可以在本机执行 `npx wrangler login`、`npm run deploy` 和 `npx wrangler secret put ACCESS_TOKEN` 手动部署。
 
-## 上游与 ECS
+## 运行时配置
 
 修改 [`wrangler.jsonc`](./wrangler.jsonc) 中的普通变量后重新部署：
 
 ```jsonc
 "vars": {
   "UPSTREAM_PROVIDER": "google",
-  "ECS_MODE": "auto"
+  "ECS_MODE": "auto",
+  "ALLOW_DOH_GET": "false"
 }
 ```
 
-支持的组合：
+变量说明：
+
+| 变量 | 值 | 行为 |
+| --- | --- | --- |
+| `UPSTREAM_PROVIDER` | `google` / `cloudflare` | 选择固定的 DoH 上游 |
+| `ECS_MODE` | `auto` / `off` | Google 模式下注入匿名 ECS，或完全关闭 ECS |
+| `ALLOW_DOH_GET` | `false` / `true` | 默认仅 POST；设为 `true` 才接受 GET |
+
+上游与 ECS 组合：
 
 | 上游 | `ECS_MODE` | 行为 |
 | --- | --- | --- |
@@ -114,6 +124,77 @@ gh repo create doh-server --public --source=. --remote=origin --push
 
 上游请求 5 秒超时。失败时返回 `502` 或 `504`，不会自动切换到另一家解析器。
 
+`ALLOW_DOH_GET=true` 会让 DNS 查询以 `?dns=` 出现在 URL 中，可能被客户端、Cloudflare 调试工具或请求日志记录。项目明确关闭 Workers Observability，仍无法阻止 Cloudflare 作为 TLS 终止方看到请求 URL，因此只应为确实需要 GET 的客户端开启。
+
+## 免费账户 WAF 加固
+
+WAF 是 Cloudflare Zone 级能力，不能配置到属于 Cloudflare 的 `*.workers.dev`。当前没有自有域名时，`workers.dev` 只能作为临时入口：秘密路径能阻止别人成功解析，却不能阻止随机请求触发 Worker 并消耗每日请求数。
+
+配置依据：[WAF Custom Rules](https://developers.cloudflare.com/waf/custom-rules/) 和 [Rate Limiting Rules 仪表盘步骤](https://developers.cloudflare.com/waf/rate-limiting-rules/create-zone-dashboard/)。
+
+获得并接入自有域名后，以 `doh.example.com` 为例执行以下操作。
+
+### 1. 绑定域名并关闭旁路
+
+在 Worker 的 **Settings → Domains & Routes** 中添加 Custom Domain `doh.example.com`，然后在复制后的仓库中把 Wrangler 路由改为：
+
+```jsonc
+"workers_dev": false,
+"preview_urls": false,
+"routes": [
+  { "pattern": "doh.example.com", "custom_domain": true }
+]
+```
+
+重新部署后确认原 `*.workers.dev` 地址和 Preview URL 都不可访问，否则攻击者可以绕过 Zone WAF。
+
+### 2. 阻止所有非私有 DoH 路径
+
+免费套餐目前可创建 5 条 WAF Custom Rules。进入域名 Zone 的 **Security → Security rules → Create rule → Custom rules**：
+
+- Rule name：`Block non-private DoH routes`
+- Action：`Block`
+- Expression（把域名和令牌替换为真实值）：
+
+```text
+(http.host eq "doh.example.com" and not (
+  http.request.uri.path eq "/<ACCESS_TOKEN>/dns-query" and
+  http.request.method eq "POST"
+))
+```
+
+如果设置了 `ALLOW_DOH_GET=true`，将方法条件改为：
+
+```text
+http.request.method in {"GET" "POST"}
+```
+
+该规则在 Worker 前阻止错误路径，使不知道令牌的扫描请求不会调用 Worker。WAF 规则本身会保存精确秘密路径，只有 Cloudflare 账号管理员应拥有编辑权限。
+
+### 3. 配置免费 Rate Limiting Rule
+
+免费套餐提供 1 条 Rate Limiting Rule。进入 **Security → Security rules → Create rule → Rate limiting rules**：
+
+- Rule name：`Rate limit private DoH`
+- Matching expression：
+
+  ```text
+  (http.host eq "doh.example.com" and
+   http.request.uri.path eq "/<ACCESS_TOKEN>/dns-query" and
+   http.request.method eq "POST")
+  ```
+
+- With the same characteristics：`IP source address`
+- When rate exceeds：`60 requests`、`10 seconds`
+- Action：`Block`
+- Duration：`10 seconds`
+
+启用 GET 时同样把方法条件替换为 `http.request.method in {"GET" "POST"}`。Worker 内部的 300 次/60秒限流继续作为第二层保护。
+
+部署后测试错误路径应由 WAF 返回 `403`，且 Worker 请求指标不增加；同一 IP 在 10 秒内超过 60 次后应在边缘被限流。免费规则无法防住知道令牌的分布式攻击，也不提供严格的全球每日总量计数。
+
+轮换令牌时必须同步修改 Worker Secret、两条 WAF 表达式和客户端配置，否则新旧地址会在切换期间短暂不可用。
+
 ## 客户端验证
 
 支持 DoH 的 `kdig` 可以直接验证完整私有路径：
@@ -128,6 +209,7 @@ kdig @doh-server.<account-subdomain>.workers.dev +https=/<ACCESS_TOKEN>/dns-quer
 - A、AAAA 和 DNSSEC 查询成功
 - NXDOMAIN 正常返回
 - 错误令牌返回 `404`
+- 默认 GET 返回 `405`；启用 `ALLOW_DOH_GET=true` 后 GET 才能解析
 - Cloudflare 控制台中的请求量和错误率符合预期
 - Android DoH 客户端在实际境外或漫游网络下可以持续解析
 
@@ -137,5 +219,5 @@ kdig @doh-server.<account-subdomain>.workers.dev +https=/<ACCESS_TOKEN>/dns-quer
 
 - 令牌是一个不可猜测的 URL 路径，不是客户端证书认证；HTTPS 会在传输中保护路径，但 Cloudflare 作为 TLS 终止方仍能看到它。
 - 内置限流是按 Cloudflare 数据中心近似执行的，不能视为严格的全局计数器；真正的费用保护来自保持 Workers Free 计划及其每日硬上限。
-- 代码不调用 `console.log`，也不记录查询域名、DNS 报文或完整客户端 IP。
+- 代码不调用 `console.log`，Wrangler 显式关闭 Observability，也不主动记录查询域名、DNS 报文或完整客户端 IP。
 - 首版不缓存 DNS 响应，避免错误复用事务 ID、TTL 或不同 ECS 网段的结果。

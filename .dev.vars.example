@@ -1,2 +1,2 @@
-# Generate a new value; this placeholder intentionally fails validation.
-ACCESS_TOKEN=replace-with-a-43-character-base64url-token
+# Generate a new value; this short placeholder intentionally fails validation.
+ACCESS_TOKEN=replace-me

@@ -5,9 +5,13 @@
   "compatibility_date": "2026-07-15",
   "workers_dev": true,
   "preview_urls": false,
+  "observability": {
+    "enabled": false
+  },
   "vars": {
     "UPSTREAM_PROVIDER": "google",
-    "ECS_MODE": "auto"
+    "ECS_MODE": "auto",
+    "ALLOW_DOH_GET": "false"
   },
   "ratelimits": [
     {

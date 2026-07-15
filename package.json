@@ -6,10 +6,11 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
+    "security:config": "node scripts/check-security-config.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
-    "check": "npm run typecheck && npm test && npm run deploy:dry-run",
+    "check": "npm run security:config && npm run typecheck && npm test && npm run deploy:dry-run",
     "deploy:dry-run": "wrangler deploy --dry-run",
     "deploy": "wrangler deploy"
   },
@@ -27,6 +28,9 @@
     "bindings": {
       "ACCESS_TOKEN": {
         "description": "Required 43-character Base64url token. Generate one with `openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\\n'`."
+      },
+      "ALLOW_DOH_GET": {
+        "description": "Keep `false` to avoid putting DNS queries in URLs. Set to `true` only for clients that require RFC 8484 GET."
       }
     }
   }
