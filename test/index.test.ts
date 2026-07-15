@@ -29,13 +29,14 @@ function makeEnv(overrides: Partial<Env> = {}): Env {
     UPSTREAM_PROVIDER: "google",
     ECS_MODE: "auto",
     ALLOW_DOH_GET: "false",
+    CUSTOM_DOMAIN: "",
     DOH_RATE_LIMITER: makeLimiter(),
     ...overrides,
   };
 }
 
-function makePostRequest(query = makeDnsQuery()): Request {
-  return new Request(ENDPOINT, {
+function makePostRequest(query = makeDnsQuery(), endpoint = ENDPOINT): Request {
+  return new Request(endpoint, {
     method: "POST",
     headers: { "Content-Type": "application/dns-message" },
     body: query,
@@ -77,6 +78,40 @@ describe("private DoH endpoint", () => {
     );
 
     expect(response.status).toBe(404);
+  });
+
+  it("uses an optional custom domain and otherwise accepts workers.dev", async () => {
+    const workersEndpoint = `https://doh-server.account.workers.dev/${ACCESS_TOKEN}/dns-query`;
+    const defaultResponse = await handleRequest(
+      makePostRequest(makeDnsQuery(), workersEndpoint),
+      makeEnv(),
+      { fetcher: successfulFetcher() },
+    );
+    const customResponse = await handleRequest(
+      makePostRequest(),
+      makeEnv({ CUSTOM_DOMAIN: "DOH.EXAMPLE" }),
+      { fetcher: successfulFetcher() },
+    );
+    const mismatchedFetcher = successfulFetcher();
+    const mismatchedResponse = await handleRequest(
+      makePostRequest(makeDnsQuery(), workersEndpoint),
+      makeEnv({ CUSTOM_DOMAIN: "doh.example" }),
+      { fetcher: mismatchedFetcher },
+    );
+
+    expect(defaultResponse.status).toBe(200);
+    expect(customResponse.status).toBe(200);
+    expect(mismatchedResponse.status).toBe(404);
+    expect(mismatchedFetcher).not.toHaveBeenCalled();
+  });
+
+  it("fails closed for an invalid custom domain", async () => {
+    const response = await handleRequest(
+      makePostRequest(),
+      makeEnv({ CUSTOM_DOMAIN: "https://doh.example/path" }),
+    );
+
+    expect(response.status).toBe(503);
   });
 
   it("accepts POST and sends anonymized ECS to Google", async () => {

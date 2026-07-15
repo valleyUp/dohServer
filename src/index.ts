@@ -9,6 +9,7 @@ const GOOGLE_DOH_ENDPOINT = "https://dns.google/dns-query";
 const CLOUDFLARE_DOH_ENDPOINT = "https://cloudflare-dns.com/dns-query";
 const DNS_MEDIA_TYPE = "application/dns-message";
 const ACCESS_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+const CUSTOM_DOMAIN_PATTERN = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const DEFAULT_UPSTREAM_TIMEOUT_MS = 5_000;
 
 type UpstreamProvider = "google" | "cloudflare";
@@ -23,6 +24,7 @@ export interface Env {
   UPSTREAM_PROVIDER?: string;
   ECS_MODE?: string;
   ALLOW_DOH_GET?: string;
+  CUSTOM_DOMAIN?: string;
   DOH_RATE_LIMITER?: RateLimiterBinding;
 }
 
@@ -50,6 +52,7 @@ interface RuntimeConfig {
   readonly provider: UpstreamProvider;
   readonly ecsMode: EcsMode;
   readonly allowDohGet: boolean;
+  readonly customDomain: string | null;
   readonly endpoint: string;
 }
 
@@ -83,6 +86,7 @@ function loadRuntimeConfig(env: Env): RuntimeConfig | null {
   const provider = env.UPSTREAM_PROVIDER ?? "google";
   const ecsMode = env.ECS_MODE ?? "auto";
   const allowDohGet = env.ALLOW_DOH_GET ?? "false";
+  const customDomain = (env.CUSTOM_DOMAIN ?? "").trim().toLowerCase();
 
   if (provider !== "google" && provider !== "cloudflare") {
     return null;
@@ -93,11 +97,15 @@ function loadRuntimeConfig(env: Env): RuntimeConfig | null {
   if (allowDohGet !== "true" && allowDohGet !== "false") {
     return null;
   }
+  if (customDomain !== "" && !CUSTOM_DOMAIN_PATTERN.test(customDomain)) {
+    return null;
+  }
 
   return {
     provider,
     ecsMode,
     allowDohGet: allowDohGet === "true",
+    customDomain: customDomain === "" ? null : customDomain,
     endpoint: provider === "google" ? GOOGLE_DOH_ENDPOINT : CLOUDFLARE_DOH_ENDPOINT,
   };
 }
@@ -261,6 +269,9 @@ export async function handleRequest(
   const config = loadRuntimeConfig(env);
   if (config === null) {
     return plainTextResponse(503, "Service is not configured");
+  }
+  if (config.customDomain !== null && url.hostname !== config.customDomain) {
+    return plainTextResponse(404, "Not found");
   }
 
   const methodAllowed = request.method === "POST" || (request.method === "GET" && config.allowDohGet);

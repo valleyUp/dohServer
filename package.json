@@ -3,6 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "description": "A token-protected DNS-over-HTTPS proxy for Cloudflare Workers",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/valleyUp/dohServer.git"
+  },
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
@@ -31,6 +35,9 @@
       },
       "ALLOW_DOH_GET": {
         "description": "Keep `false` to avoid putting DNS queries in URLs. Set to `true` only for clients that require RFC 8484 GET."
+      },
+      "CUSTOM_DOMAIN": {
+        "description": "Optional hostname such as `doh.example.com`. Leave empty to use the default workers.dev hostname."
       }
     }
   }

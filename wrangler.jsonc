@@ -11,7 +11,8 @@
   "vars": {
     "UPSTREAM_PROVIDER": "google",
     "ECS_MODE": "auto",
-    "ALLOW_DOH_GET": "false"
+    "ALLOW_DOH_GET": "false",
+    "CUSTOM_DOMAIN": ""
   },
   "ratelimits": [
     {
